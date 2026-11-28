@@ -1354,9 +1354,12 @@ Use it by supplying <code>backend='object'</code>.</p>
 <ul>
 <li>The returned array is a <code>numpy.ndarray</code> but since it has <code>dtype=object</code>
   it can really hold <em>any</em> python objects</li>
-<li>We had to explicitly use <code>backend='object'</code>, since <code>numpy.einsum</code>
-  would have otherwise been dispatched to, which can't handle <code>dtype=object</code>
-  (though <code>numpy.tensordot</code> in fact can)</li>
+<li>NumPy's <code>einsum</code> supports <code>dtype=object</code> starting with NumPy 1.25, but its
+  reductions can require objects to support addition with the Python integer
+  zero. Use <code>backend='object'</code> for objects that only support addition and
+  multiplication with each other. Nonempty reductions start with the first
+  product; empty reductions return the Python integer zero.</li>
+<li>Broadcasting uses NumPy views without copying the input elements.</li>
 <li>Although an optimized pairwise contraction order is used, the looping in each
   single contraction is <strong>performed in python so performance will be
   drastically lower than for numeric dtypes!</strong></li>
