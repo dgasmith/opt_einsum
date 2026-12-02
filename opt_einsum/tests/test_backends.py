@@ -512,6 +512,29 @@ def test_unoptimized_object_backend() -> None:
     assert result == "aabbbccccc"
 
 
+@pytest.mark.parametrize("optimize", [False, True])
+def test_object_arrays_out(optimize: bool) -> None:
+    np = pytest.importorskip("numpy")
+    values = np.array(["a", "b", "c"], dtype=object)
+    counts = np.array([2, 3, 4], dtype=object)
+    out = values[::-1]
+
+    result = contract("i,i->i", values, counts, backend="object", optimize=optimize, out=out)
+
+    assert result is out
+    np.testing.assert_array_equal(out, ["aa", "bbb", "cccc"])
+
+
+def test_object_arrays_out_shape() -> None:
+    np = pytest.importorskip("numpy")
+    values = np.array([3], dtype=object)
+    out = np.empty(2, dtype=object)
+    contract("i->i", values, backend="object", out=out)
+    np.testing.assert_array_equal(out, [3, 3])
+    with pytest.raises(ValueError):
+        contract("i->i", values, backend="object", out=out[None, :])
+
+
 @pytest.mark.parametrize("string", tests)
 def test_object_arrays_backend(string: str) -> None:
     np = pytest.importorskip("numpy")

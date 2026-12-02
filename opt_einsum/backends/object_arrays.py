@@ -6,7 +6,7 @@ import operator
 from opt_einsum.typing import ArrayType
 
 
-def object_einsum(eq: str, *arrays: ArrayType) -> ArrayType:
+def object_einsum(eq: str, *arrays: ArrayType, out: ArrayType | None = None) -> ArrayType:
     """A ``einsum`` implementation for ``numpy`` arrays with object dtype.
     The loop is performed in python, meaning the objects themselves need
     only to implement ``__mul__`` and ``__add__`` for the contraction to be
@@ -21,6 +21,8 @@ def object_einsum(eq: str, *arrays: ArrayType) -> ArrayType:
     arrays : sequence of arrays
         These can be any indexable arrays as long as addition and
         multiplication is defined on the elements.
+    out : numpy.ndarray, optional
+        Array in which to store the result. May overlap an input.
 
     Returns:
     -------
@@ -54,7 +56,9 @@ def object_einsum(eq: str, *arrays: ArrayType) -> ArrayType:
     arrays = tuple(broadcasted_arrays)
 
     out_size = tuple(sizes[k] for k in output)
-    out = np.empty(out_size, dtype=object)
+    if out is not None and out.ndim != len(out_size):
+        raise ValueError(f"Output has {out.ndim} dimensions, expected {len(out_size)}.")
+    result = np.empty(out_size, dtype=object)
 
     inner = tuple(k for k in sizes if k not in output)
     inner_size = tuple(sizes[k] for k in inner)
@@ -71,6 +75,10 @@ def object_einsum(eq: str, *arrays: ArrayType) -> ArrayType:
 
         terms = gen_inner_sum()
         # Empty reductions are zero; nonempty ones need only object addition.
-        out[coo_o] = functools.reduce(operator.add, terms, next(terms, 0))
+        result[coo_o] = functools.reduce(operator.add, terms, next(terms, 0))
 
-    return out
+    if out is not None:
+        # Write after the contraction in case out shares memory with an operand.
+        np.copyto(out, result, casting="safe")
+        return out
+    return result
