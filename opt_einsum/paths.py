@@ -1052,9 +1052,10 @@ def _parse_minimize(minimize: str | Callable) -> tuple[Callable, int | float]:
     elif minimize == "write":
         return _dp_compare_write, 1
     elif callable(minimize):
-        # default to naive_scale=inf for this and remaining options
-        # as otherwise memory_limit check can cause problems
-        return minimize, float("inf")
+        # the scale of a custom cost function is unknown, so assume the same
+        # scale as the flop count - `DynamicProgramming` drops its cost cap
+        # rather than erroring if that turns out to be an underestimate
+        return minimize, 1
 
     # parse out a customized value for the combination factor
     match = minimize_finder.fullmatch(minimize)
@@ -1064,9 +1065,11 @@ def _parse_minimize(minimize: str | Callable) -> tuple[Callable, int | float]:
     minimize, custom_factor = match.groups()
     factor = float(custom_factor) if custom_factor else DEFAULT_COMBO_FACTOR
     if minimize == "combo":
-        return functools.partial(_dp_compare_combo, factor=factor, combine=sum), float("inf")
+        # each contraction adds at most `flops + factor * write`
+        return functools.partial(_dp_compare_combo, factor=factor, combine=sum), 1 + factor
     elif minimize == "limit":
-        return functools.partial(_dp_compare_combo, factor=factor, combine=max), float("inf")
+        # each contraction adds at most `max(flops, factor * write)`
+        return functools.partial(_dp_compare_combo, factor=factor, combine=max), max(1, factor)
     else:
         raise ValueError(f"Couldn't parse `minimize` value: {minimize}.")
 
@@ -1237,7 +1240,8 @@ class DynamicProgramming(PathOptimizer):
             bitmap_g = functools.reduce(lambda x, y: x | y, (1 << j for j in g))
 
             # try to find contraction with cost <= cost_cap and increase
-            # cost_cap successively if no such contraction is found;
+            # cost_cap successively if no such contraction is found, finishing
+            # with an uncapped search before reporting failure;
             # this is a major performance improvement; start with product of
             # output index dimensions as initial cost_cap
             subgraph_inds = frozenset.union(*_bitmap_select(bitmap_g, inputs))
@@ -1287,11 +1291,19 @@ class DynamicProgramming(PathOptimizer):
                                             contract2,
                                         )
 
-                if (cost_cap > naive_cost) and (len(x[-1]) == 0):
-                    raise RuntimeError("No contraction found for given `memory_limit`.")
+                if len(x[-1]) == 0:
+                    if cost_cap == float("inf"):
+                        # the last pass was uncapped, so it is `memory_limit`
+                        # that rejects every contraction
+                        raise RuntimeError("No contraction found for given `memory_limit`.")
 
-                # increase cost cap for next iteration:
-                cost_cap = cost_increment * cost_cap
+                    # increase cost cap for next iteration, dropping it entirely
+                    # once it exceeds any cost this scoring function can produce,
+                    # so the search still terminates if `naive_cost` turns out to
+                    # be an underestimate
+                    cost_cap = cost_increment * cost_cap
+                    if cost_cap > naive_cost:
+                        cost_cap = float("inf")  # type: ignore
 
             i, cost, contraction = list(x[-1].values())[0]
             subgraph_contractions.append(contraction)

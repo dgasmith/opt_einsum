@@ -287,7 +287,10 @@ def test_custom_dp_can_set_minimize(minimize: str, cost: int, width: int, path: 
     assert info.largest_intermediate == width
 
 
-def test_dp_errors_when_no_contractions_found() -> None:
+@pytest.mark.parametrize(
+    "minimize", ["flops", "size", "write", "combo", "limit", "combo-256", oe.paths._dp_compare_flops]
+)
+def test_dp_errors_when_no_contractions_found(minimize: Any) -> None:
     eq, shapes = rand_equation(10, 3, seed=42)
 
     # first get the actual minimum cost
@@ -296,11 +299,13 @@ def test_dp_errors_when_no_contractions_found() -> None:
     mincost = info.largest_intermediate
 
     # check we can still find it without minimizing size explicitly
-    oe.contract_path(eq, *shapes, shapes=True, memory_limit=mincost, optimize="dp")
+    opt = oe.DynamicProgramming(minimize=minimize)
+    oe.contract_path(eq, *shapes, shapes=True, memory_limit=mincost, optimize=opt)
 
-    # but check just below this threshold raises
+    # but check just below this threshold raises instead of searching forever
+    opt = oe.DynamicProgramming(minimize=minimize)
     with pytest.raises(RuntimeError):
-        oe.contract_path(eq, *shapes, shapes=True, memory_limit=mincost - 1, optimize="dp")
+        oe.contract_path(eq, *shapes, shapes=True, memory_limit=mincost - 1, optimize=opt)
 
 
 @pytest.mark.parametrize(
