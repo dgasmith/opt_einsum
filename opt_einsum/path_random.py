@@ -163,6 +163,17 @@ class RandomOptimizer(paths.PathOptimizer):
         size_dict: dict[str, int],
         memory_limit: int | None = None,
     ) -> PathType:
+        """Parameters:
+            inputs: List of sets that represent the lhs side of the einsum subscript
+            output: Set that represents the rhs side of the overall einsum subscript
+            size_dict: Dictionary of index sizes
+            memory_limit: The maximum number of elements in a temporary array. Trials are
+                sieved against this rather than being guided by it, so a limit that no
+                trial happens to meet raises `RuntimeError`.
+
+        Returns:
+            path: The best path found within the memory limit constraint.
+        """
         self._check_args_against_first_call(inputs, output, size_dict)
 
         # start a timer?
@@ -181,6 +192,10 @@ class RandomOptimizer(paths.PathOptimizer):
         else:
             trials = (trial_fn(r, *trial_args) for r in repeats)
 
+        # the trials are not guided by the memory limit, so a trial whose largest
+        # intermediate breaks it is recorded but can never be selected
+        size_limit = None if memory_limit in paths._UNLIMITED_MEM else memory_limit
+
         # assess the trials
         for ssa_path, cost, size in trials:
             # keep track of all costs and sizes
@@ -188,7 +203,9 @@ class RandomOptimizer(paths.PathOptimizer):
             self.sizes.append(size)
 
             # check if we have found a new best
-            found_new_best = self.better(cost, size, self.best["flops"], self.best["size"])
+            found_new_best = ((size_limit is None) or (size <= size_limit)) and self.better(
+                cost, size, self.best["flops"], self.best["size"]
+            )
 
             if found_new_best:
                 self.best["flops"] = cost
@@ -200,6 +217,12 @@ class RandomOptimizer(paths.PathOptimizer):
                 break
 
         self._cancel_futures()
+
+        # the best size stays infinite until a trial fits, and an earlier call may
+        # have run under a laxer limit, so check the selection against this one
+        if (size_limit is not None) and (self.best["size"] > size_limit):
+            raise RuntimeError("No contraction found for given `memory_limit`.")
+
         return self.path
 
     def __del__(self):

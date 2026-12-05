@@ -468,6 +468,28 @@ def test_branchbound_memory_limit_equal_peak_fallback(minimize: str, nbranch: in
         assert optimizer.best["flops"] == info.opt_cost
 
 
+@pytest.mark.parametrize("optimize", ["random-greedy", "random-greedy-128"])
+def test_random_greedy_respects_memory_limit(optimize: OptimizeKind) -> None:
+    # the three pairwise orders leave a largest intermediate of 6, 10 or 15 elements
+    expression = "ab,bc,ca->"
+    shapes = [(2, 3), (3, 5), (5, 2)]
+
+    _, info = oe.contract_path(expression, *shapes, shapes=True, optimize=optimize, memory_limit=6)
+    assert info.largest_intermediate <= 6
+
+    # nothing fits below the smallest of those, so say so rather than ignore the limit
+    with pytest.raises(RuntimeError):
+        oe.contract_path(expression, *shapes, shapes=True, optimize=optimize, memory_limit=5)
+
+
+def test_auto_hq_reports_unmeetable_memory_limit() -> None:
+    # more than 16 inputs sends `auto-hq` down the random-greedy route
+    eq, shapes = rand_equation(20, 3, seed=42)
+
+    with pytest.raises(RuntimeError):
+        oe.contract_path(eq, *shapes, shapes=True, optimize="auto-hq", memory_limit=1)
+
+
 def test_parallel_random_greedy() -> None:
     np = pytest.importorskip("numpy")
 
