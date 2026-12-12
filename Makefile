@@ -7,17 +7,21 @@ TEST_RUN = UV_PROJECT_ENVIRONMENT=.cache/test-envs/$(PYTHON)-$@ \
 
 .PHONY: format
 format:
-	uv run --with ".[lint]" ruff check opt_einsum --fix
-	uv run --with ".[lint]" ruff format opt_einsum
+	uv run --with ".[lint]" ruff check opt_einsum tests/typing --fix
+	uv run --with ".[lint]" ruff format opt_einsum tests/typing
 
 .PHONY: format-check
 format-check:
-	uv run --with ".[lint]" ruff check opt_einsum
-	uv run --with ".[lint]" ruff format --check opt_einsum
+	uv run --with ".[lint]" ruff check opt_einsum tests/typing
+	uv run --with ".[lint]" ruff format --check opt_einsum tests/typing
 
 .PHONY: mypy
 mypy:
-	uv run --with ".[test,lint]" mypy opt_einsum
+	uv run --with ".[test,lint]" mypy opt_einsum tests/typing/run.py
+
+.PHONY: test-typing
+test-typing:
+	uv run --no-project --python $(PYTHON) python tests/typing/run.py
 
 .PHONY: test test-full test-core test-numpy test-torch test-backends
 test: test-core

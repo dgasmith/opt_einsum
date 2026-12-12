@@ -43,6 +43,7 @@ change:
 
 - `make format-check`: lint and formatting (`make format` to apply fixes)
 - `make mypy`: type checking
+- `make test-typing`: build a wheel and check its public types from an isolated consumer
 - `make test` / `make test-core`: core tests without optional backends
 - `make test-numpy`, `make test-torch`, `make test-backends`: backend suites
 - `make test-full`: all test suites sequentially
