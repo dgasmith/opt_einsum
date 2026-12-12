@@ -631,6 +631,27 @@ def parse_backend(arrays: Sequence[ArrayType], backend: str | None) -> str:
     return backend
 
 
+def _write_to_out(out: ArrayType, result: ArrayType) -> None:
+    """Copy a finished contraction into the caller's ``out`` buffer.
+
+    When the final step runs through ``einsum`` the buffer is handed to the
+    backend, which refuses a cast that would lose information. The tensordot
+    route and the converting backends build the result first and copy it here,
+    so apply the same 'safe' casting rule instead of letting the assignment
+    narrow the values.
+    """
+    try:
+        import numpy as np  # type: ignore
+    except ModuleNotFoundError:
+        out[...] = result
+        return
+
+    if isinstance(out, np.ndarray) and isinstance(result, np.ndarray):
+        np.copyto(out, result, casting="safe")
+    else:
+        out[...] = result
+
+
 def _core_contract(
     operands_: Sequence[ArrayType],
     contraction_list: ContractionListType,
@@ -695,7 +716,7 @@ def _core_contract(
                 new_view = _transpose(new_view, axes=transpose, backend=backend)
 
                 if handle_out:
-                    out[...] = new_view  # type: ignore
+                    _write_to_out(out, new_view)
 
         else:
             # Call einsum
@@ -847,7 +868,7 @@ class ContractExpression:
         result = self._get_backend_expression(arrays, backend)(*arrays)
 
         if out is not None:
-            out[()] = result
+            _write_to_out(out, result)
             return out
 
         return result

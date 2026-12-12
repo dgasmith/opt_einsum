@@ -121,3 +121,29 @@ def test_scalar_out_python_int(out: int, use_blas: bool, expression: bool) -> No
             expr(*views, out=out)
         else:
             contract("i,i->", *views, use_blas=use_blas, out=out)
+
+
+@pytest.mark.parametrize("out_dtype", ["int64", "float32"])
+@pytest.mark.parametrize("use_blas", [False, True])
+@pytest.mark.parametrize("expression", [False, True])
+def test_out_rejects_narrowing_cast(out_dtype: str, use_blas: bool, expression: bool) -> None:
+    np = pytest.importorskip("numpy")
+    views = [np.array([[1.7, 2.3], [3.9, 4.1]]), np.eye(2)]
+    out = np.zeros((2, 2), dtype=out_dtype)
+
+    with pytest.raises(TypeError):
+        if expression:
+            expr = contract_expression("ab,bc->ac", (2, 2), (2, 2), use_blas=use_blas)
+            expr(*views, out=out)
+        else:
+            contract("ab,bc->ac", *views, use_blas=use_blas, out=out)
+
+
+@pytest.mark.parametrize("use_blas", [False, True])
+def test_out_allows_widening_cast(use_blas: bool) -> None:
+    np = pytest.importorskip("numpy")
+    views = [np.array([[1.5, 2.5], [3.5, 4.5]], dtype=np.float32), np.eye(2, dtype=np.float32)]
+    out = np.zeros((2, 2), dtype=np.float64)
+
+    assert contract("ab,bc->ac", *views, use_blas=use_blas, out=out) is out
+    np.testing.assert_allclose(out, views[0])
