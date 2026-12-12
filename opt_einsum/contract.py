@@ -1033,12 +1033,13 @@ def contract_expression(
     kwargs["_gen_expression"] = True
 
     # build dict of constant indices mapped to arrays
-    constants = constants or ()
+    if constants is None:
+        constants = ()
     constants_dict = {i: shapes[i] for i in constants}
     kwargs["_constants_dict"] = constants_dict
 
     # apart from constant arguments, make dummy arrays
-    dummy_arrays = [s if i in constants else shape_only(s) for i, s in enumerate(shapes)]  # type: ignore
+    dummy_arrays = [s if i in constants_dict else shape_only(s) for i, s in enumerate(shapes)]  # type: ignore
 
     return contract(
         subscripts, *dummy_arrays, use_blas=use_blas, optimize=optimize, memory_limit=memory_limit, **kwargs

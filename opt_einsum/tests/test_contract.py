@@ -249,6 +249,18 @@ def test_contract_expression_with_constants(string: str, constants: list[int]) -
     assert np.allclose(expected, out)
 
 
+@pytest.mark.parametrize("fixed_b", [False, True])
+def test_contract_expression_numpy_constant_indices(fixed_b: bool) -> None:
+    a = np.arange(6).reshape(2, 3)
+    b = np.arange(12).reshape(3, 4)
+    c = np.arange(20).reshape(4, 5)
+    constants = np.flatnonzero([True, fixed_b, False])
+    expr = contract_expression("ab,bc,cd->ad", a, b if fixed_b else b.shape, c.shape, constants=constants)
+
+    actual = expr(c) if fixed_b else expr(b, c)
+    np.testing.assert_array_equal(actual, a @ b @ c)
+
+
 @pytest.mark.parametrize("optimize", ["greedy", "optimal"])
 @pytest.mark.parametrize("n", [4, 5])
 @pytest.mark.parametrize("reg", [2, 3])
