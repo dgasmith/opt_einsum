@@ -31,4 +31,22 @@ OptimizeKind = (
     | PathSearchFunctionType
     | PathType
 )
-BackendType = Literal["auto", "object", "autograd", "cupy", "dask", "jax", "theano", "tensorflow", "torch", "libjax"]
+# Backend modules can also be supplied by name; keep known names for completion.
+BackendType = (
+    Literal[
+        "auto",
+        "numpy",
+        "object",
+        "autograd",
+        "cupy",
+        "dask",
+        "jax",
+        "jaxlib",
+        "mars",
+        "sparse",
+        "theano",
+        "tensorflow",
+        "torch",
+    ]
+    | str
+)

@@ -24,6 +24,9 @@ jobs:
     - name: MyPy
       run: make mypy
 
+    - name: Installed-package typing
+      run: make test-typing
+
   ruff:
     name: Ruff
     runs-on: ubuntu-latest
