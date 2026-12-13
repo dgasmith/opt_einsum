@@ -150,6 +150,12 @@ def test_value_errors(contract_fn: Any) -> None:
         contract_fn("ij->ij", [[0, 1], [0, 1]], bad_kwarg=True)
 
 
+def test_interleaved_shapes_reject_array_operands() -> None:
+    # Array values must not be interpreted as dimensions.
+    with pytest.raises(ValueError, match="shape attribute"):
+        contract_path((2, 3), [0, 1], np.array([3, 4]), [1, 2], [0, 2], shapes=True)
+
+
 def test_input_formats_shapes():
     """
     Test that the shapes are the same for the bench and interleved input formats

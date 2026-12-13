@@ -322,17 +322,16 @@ def parse_einsum_input(operands: Any, shapes: bool = False) -> tuple[str, str, l
 
     if isinstance(operands[0], str):
         subscripts = operands[0].replace(" ", "")
-        if shapes:
-            if any(hasattr(o, "shape") for o in operands[1:]):
-                raise ValueError(
-                    "shapes is set to True but given at least one operand looks like an array"
-                    " (at least one operand has a shape attribute). "
-                )
         operands = operands[1:]
     else:
         subscripts, operands = convert_interleaved_input(operands)
 
     if shapes:
+        if any(hasattr(o, "shape") for o in operands):
+            raise ValueError(
+                "shapes is set to True but given at least one operand looks like an array"
+                " (at least one operand has a shape attribute). "
+            )
         operand_shapes = operands
     else:
         operand_shapes = [get_shape(o) for o in operands]
