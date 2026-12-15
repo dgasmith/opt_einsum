@@ -9,7 +9,7 @@ import random
 import re
 from collections import Counter, defaultdict
 from collections import Counter as CounterType
-from collections.abc import Callable, Generator, Sequence
+from collections.abc import Callable, Collection, Generator, Sequence
 from typing import Any
 
 from opt_einsum.helpers import compute_size_by_dict, flop_count
@@ -173,15 +173,72 @@ def calc_k12_flops(
         k12: The resulting indices of the potential tensor.
         cost: Estimated flop count of operation.
     """
-    k1, k2 = inputs[i], inputs[j]
+    keep = frozenset.union(output, *map(inputs.__getitem__, remaining - {i, j}))
+    return calc_k12_flops_keep(inputs[i], inputs[j], keep, size_dict)
+
+
+def calc_k12_flops_keep(
+    k1: frozenset[str],
+    k2: frozenset[str],
+    keep: frozenset[str],
+    size_dict: dict[str, int],
+) -> tuple[frozenset[str], int]:
+    """As `calc_k12_flops`, but for a pair whose kept indices are already known.
+
+    Parameters:
+        k1: The indices of the first tensor to contract.
+        k2: The indices of the second tensor to contract.
+        keep: The indices this contraction cannot sum over, i.e. those in the
+            overall output or in another tensor still available to contract. Only
+            the indices of ``k1`` and ``k2`` are inspected, so a ``keep`` that is
+            accurate for just those is enough.
+        size_dict: Size mapping of all the indices.
+
+    Returns:
+        k12: The resulting indices of the potential tensor.
+        cost: Estimated flop count of operation.
+    """
     either = k1 | k2
     shared = k1 & k2
-    keep = frozenset.union(output, *map(inputs.__getitem__, remaining - {i, j}))
 
     k12 = either & keep
     cost = flop_count(either, bool(shared - keep), 2, size_dict)
 
     return k12, cost
+
+
+def calc_repeated_indices(
+    inputs: tuple[frozenset[str], ...],
+    remaining: Collection[int],
+) -> tuple[frozenset[str], frozenset[str]]:
+    """Find the indices appearing in more than one, and in more than two, of the
+    tensors still available to contract.
+
+    Contracting the pair ``i, j`` has to keep an index that appears in any tensor
+    other than those two, which is the case when the index appears in more of the
+    remaining tensors than the pair itself accounts for: more than one for an index
+    only one of the pair has, more than two for a shared one. Working this out once
+    per search node answers the question for every candidate pair of that node.
+
+    Parameters:
+        inputs: The indices of each tensor in this contraction, indexed by
+            ``remaining`` as in `calc_k12_flops`.
+        remaining: The indices of the tensors still available to contract.
+
+    Returns:
+        twice: Indices appearing in more than one remaining tensor.
+        thrice: Indices appearing in more than two remaining tensors.
+    """
+    once: set[str] = set()
+    twice: set[str] = set()
+    thrice: set[str] = set()
+    for idx in remaining:
+        k = inputs[idx]
+        thrice |= twice & k
+        twice |= once & k
+        once |= k
+
+    return frozenset(twice), frozenset(thrice)
 
 
 def _compute_oversize_flops(
@@ -232,7 +289,11 @@ def optimal(
     best_flops = {"flops": float("inf")}
     best_ssa_path = {"ssa_path": (tuple(range(len(inputs))),)}
     size_cache: dict[frozenset[str], int] = {}
-    result_cache: dict[tuple[ArrayIndexType, ArrayIndexType], tuple[frozenset[str], int]] = {}
+    # keyed by the indices repeated across the remaining tensors, then by the pair:
+    # the result of a pair depends on which indices the rest of the node still needs
+    result_cache: dict[
+        tuple[ArrayIndexType, ArrayIndexType], dict[tuple[ArrayIndexType, ArrayIndexType], tuple[frozenset[str], int]]
+    ] = {}
 
     def _optimal_iterate(path, remaining, inputs, flops):
         # reached end of path (only ever get here if flops is best found so far)
@@ -241,15 +302,19 @@ def optimal(
             best_ssa_path["ssa_path"] = path
             return
 
+        twice, thrice = calc_repeated_indices(inputs, remaining)
+        pair_cache = result_cache.setdefault((twice, thrice), {})
+
         # check all possible remaining paths
         for i, j in itertools.combinations(remaining, 2):
             if i > j:
                 i, j = j, i
-            key = (inputs[i], inputs[j])
+            k1, k2 = inputs[i], inputs[j]
             try:
-                k12, flops12 = result_cache[key]
+                k12, flops12 = pair_cache[k1, k2]
             except KeyError:
-                k12, flops12 = result_cache[key] = calc_k12_flops(inputs, output_set, remaining, i, j, size_dict)
+                keep = output_set | ((k1 ^ k2) & twice) | ((k1 & k2) & thrice)
+                k12, flops12 = pair_cache[k1, k2] = calc_k12_flops_keep(k1, k2, keep, size_dict)
 
             # sieve based on current best flops
             new_flops = flops + flops12
@@ -403,7 +468,11 @@ class BranchBound(PathOptimizer):
         output_size = compute_size_by_dict(output, size_dict)
 
         size_cache = {k: compute_size_by_dict(k, size_dict) for k in inputs}
-        result_cache: dict[tuple[frozenset[str], frozenset[str]], tuple[frozenset[str], int]] = {}
+        # see the equivalent cache in `optimal`
+        result_cache: dict[
+            tuple[frozenset[str], frozenset[str]],
+            dict[tuple[frozenset[str], frozenset[str]], tuple[frozenset[str], int]],
+        ] = {}
 
         def _branch_iterate(path, inputs, remaining, flops, size):
             # reached end of path (only ever get here if flops is best found so far)
@@ -413,12 +482,16 @@ class BranchBound(PathOptimizer):
                 self.best["ssa_path"] = path
                 return
 
+            twice, thrice = calc_repeated_indices(inputs, remaining)
+            pair_cache = result_cache.setdefault((twice, thrice), {})
+
             def _assess_candidate(k1: frozenset[str], k2: frozenset[str], i: int, j: int) -> Any:
                 # find resulting indices and flops
                 try:
-                    k12, flops12 = result_cache[k1, k2]
+                    k12, flops12 = pair_cache[k1, k2]
                 except KeyError:
-                    k12, flops12 = result_cache[k1, k2] = calc_k12_flops(inputs, output, remaining, i, j, size_dict)
+                    keep = output | ((k1 ^ k2) & twice) | ((k1 & k2) & thrice)
+                    k12, flops12 = pair_cache[k1, k2] = calc_k12_flops_keep(k1, k2, keep, size_dict)
 
                 try:
                     size12 = size_cache[k12]
