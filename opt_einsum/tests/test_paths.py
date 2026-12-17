@@ -201,6 +201,32 @@ def test_optimal_edge_cases() -> None:
     assert check_path(path, [(0, 1), (0, 1, 2, 3, 4, 5)])
 
 
+def test_calc_repeated_indices() -> None:
+    inputs = (frozenset("ab"), frozenset("bc"), frozenset("bcd"))
+
+    assert oe.paths.calc_repeated_indices(inputs, {0, 1, 2}) == (frozenset("bc"), frozenset("b"))
+    assert oe.paths.calc_repeated_indices(inputs, {0, 1}) == (frozenset("b"), frozenset())
+    assert oe.paths.calc_repeated_indices(inputs, {0}) == (frozenset(), frozenset())
+
+
+# an exhaustive search should never settle for a path a heuristic one beats
+optimal_not_worse_than_greedy_tests = [
+    ("bgk,bkd,bk->bgd", [(64, 8, 4096), (64, 4096, 128), (64, 4096)]),
+    (
+        "iP,sP,PQ,jQ,tQ,ti,sj->",
+        [(300, 2000), (50, 2000), (2000, 2000), (300, 2000), (50, 2000), (50, 300), (50, 300)],
+    ),
+]
+
+
+@pytest.mark.parametrize("expression,shapes", optimal_not_worse_than_greedy_tests)
+def test_optimal_not_worse_than_greedy(expression: str, shapes: list[TensorShapeType]) -> None:
+    _, optimal_info = oe.contract_path(expression, *shapes, shapes=True, optimize="optimal")
+    _, greedy_info = oe.contract_path(expression, *shapes, shapes=True, optimize="greedy")
+
+    assert optimal_info.opt_cost <= greedy_info.opt_cost
+
+
 def test_greedy_edge_cases() -> None:
     expression = "abc,cfd,dbe,efa"
     dim_dict = dict.fromkeys(expression.replace(",", ""), 20)
