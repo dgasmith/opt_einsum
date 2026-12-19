@@ -231,12 +231,12 @@ def optimal(
     best_flops = {"flops": float("inf")}
     best_ssa_path = {"ssa_path": (tuple(range(len(inputs))),)}
     size_cache: dict[frozenset[str], int] = {}
-    # Identify intermediates by their original operands, not just their indices:
-    # the same indices can require different contractions in different contexts.
-    result_cache: dict[tuple[int, int], tuple[frozenset[str], int]] = {}
-    inputs_bits = tuple(1 << i for i in range(len(inputs)))
+    # An index survives if the output or an input outside the pair needs it.
+    # Equal index sets can come from different subsets of the original inputs.
+    sources = tuple(frozenset({i}) for i in range(len(inputs)))
+    result_cache: dict[tuple[frozenset[int], frozenset[int]], tuple[frozenset[str], int]] = {}
 
-    def _optimal_iterate(path, remaining, inputs, inputs_bits, flops):
+    def _optimal_iterate(path, remaining, inputs, sources, flops):
         # reached end of path (only ever get here if flops is best found so far)
         if len(remaining) == 1:
             best_flops["flops"] = flops
@@ -247,8 +247,7 @@ def optimal(
         for i, j in itertools.combinations(remaining, 2):
             if i > j:
                 i, j = j, i
-            bits_i, bits_j = inputs_bits[i], inputs_bits[j]
-            key = (bits_i, bits_j) if bits_i < bits_j else (bits_j, bits_i)
+            key = (sources[i], sources[j])
             try:
                 k12, flops12 = result_cache[key]
             except KeyError:
@@ -278,12 +277,12 @@ def optimal(
             _optimal_iterate(
                 path=path + ((i, j),),
                 inputs=inputs + (k12,),
-                inputs_bits=inputs_bits + (bits_i | bits_j,),
+                sources=sources + (sources[i] | sources[j],),
                 remaining=remaining - {i, j} | {len(inputs)},
                 flops=new_flops,
             )
 
-    _optimal_iterate(path=(), inputs=inputs_set, inputs_bits=inputs_bits, remaining=set(range(len(inputs))), flops=0)
+    _optimal_iterate(path=(), inputs=inputs_set, sources=sources, remaining=set(range(len(inputs))), flops=0)
 
     return ssa_to_linear(best_ssa_path["ssa_path"])
 
@@ -407,11 +406,11 @@ class BranchBound(PathOptimizer):
         output_size = compute_size_by_dict(output, size_dict)
 
         size_cache = {k: compute_size_by_dict(k, size_dict) for k in inputs}
-        # Original-operand subsets distinguish intermediates with equal indices.
-        result_cache: dict[tuple[int, int], tuple[frozenset[str], int]] = {}
-        inputs_bits = tuple(1 << i for i in range(len(inputs)))
+        # Track original input positions for the same reason as in optimal().
+        sources = tuple(frozenset({i}) for i in range(len(inputs)))
+        result_cache: dict[tuple[frozenset[int], frozenset[int]], tuple[frozenset[str], int]] = {}
 
-        def _branch_iterate(path, inputs, inputs_bits, remaining, flops, size):
+        def _branch_iterate(path, inputs, sources, remaining, flops, size):
             # reached end of path (only ever get here if flops is best found so far)
             if len(remaining) == 1:
                 self.best["largest_intermediate"] = size
@@ -421,8 +420,7 @@ class BranchBound(PathOptimizer):
 
             def _assess_candidate(k1: frozenset[str], k2: frozenset[str], i: int, j: int) -> Any:
                 # find resulting indices and flops
-                bits_i, bits_j = inputs_bits[i], inputs_bits[j]
-                key = (bits_i, bits_j) if bits_i < bits_j else (bits_j, bits_i)
+                key = (sources[i], sources[j])
                 try:
                     k12, flops12 = result_cache[key]
                 except KeyError:
@@ -496,16 +494,14 @@ class BranchBound(PathOptimizer):
                 _branch_iterate(
                     path=path + ((i, j),),
                     inputs=inputs + (k12,),
-                    inputs_bits=inputs_bits + (inputs_bits[i] | inputs_bits[j],),
+                    sources=sources + (sources[i] | sources[j],),
                     remaining=(remaining - {i, j}) | {len(inputs)},
                     flops=new_flops,
                     size=new_size,
                 )
                 bi += 1
 
-        _branch_iterate(
-            path=(), inputs=inputs, inputs_bits=inputs_bits, remaining=set(range(len(inputs))), flops=0, size=0
-        )
+        _branch_iterate(path=(), inputs=inputs, sources=sources, remaining=set(range(len(inputs))), flops=0, size=0)
 
         return self.path
 

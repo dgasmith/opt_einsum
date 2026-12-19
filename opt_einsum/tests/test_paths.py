@@ -614,8 +614,17 @@ def test_repeated_intermediate_indices(optimize: OptimizeKind) -> None:
     shapes = [(64, 8, 4096), (64, 4096, 128), (64, 4096)]
     path, info = oe.contract_path(expression, *shapes, shapes=True, optimize=optimize)
     assert path == [(0, 2), (0, 1)]
-    assert info.opt_cost == 538968064
-    assert info.largest_intermediate == 2097152
+    assert info.opt_cost == 538_968_064
+    assert info.largest_intermediate == 2_097_152
+
+
+def test_optimal_repeated_intermediate_cost() -> None:
+    # In #248 several paths reach the same optimum, so check the cost.
+    expression = "iP,sP,PQ,jQ,tQ,ti,sj->"
+    shapes = build_shapes(expression, {"i": 300, "j": 300, "s": 50, "t": 50, "P": 2000, "Q": 2000})
+    _, info = oe.contract_path(expression, *shapes, shapes=True, optimize="optimal")
+    assert info.opt_cost == 924_030_000
+    assert info.largest_intermediate == 4_000_000
 
 
 def test_branch_repeated_intermediate_cost() -> None:
@@ -625,18 +634,11 @@ def test_branch_repeated_intermediate_cost() -> None:
     assert optimizer.best["largest_intermediate"] == info.largest_intermediate == 10
 
 
-def test_pair_cost_with_single_term_reduction() -> None:
-    inputs = (frozenset("ij"), frozenset("j"), frozenset("jk"))
-    result, cost = oe.paths.calc_k12_flops(
-        inputs,  # type: ignore[arg-type]
-        frozenset(),
-        frozenset(range(3)),
-        0,
-        1,
-        {"i": 2, "j": 3, "k": 5},
-    )
-    assert result == frozenset("j")
-    assert cost == 12
+def test_branch_single_term_reduction() -> None:
+    # In #167 the first reduction removes i or k from just one operand.
+    optimizer = oe.BranchBound()
+    _, info = oe.contract_path("ij,j,jk->", (2, 3), (3,), (3, 5), shapes=True, optimize=optimizer)
+    assert optimizer.best["flops"] == info.opt_cost == 2 * (2 * 3 + 3 * 5)
 
 
 @pytest.mark.parametrize("expression", ["a,a,a->", "a,a,b,ab->b"])
