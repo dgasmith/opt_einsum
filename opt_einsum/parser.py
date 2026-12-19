@@ -72,13 +72,13 @@ def get_symbol(i: int) -> str:
     #> '京'
     ```
     """
-    if i < 52:
+    if i < len(_einsum_symbols_base):
         return _einsum_symbols_base[i]
-    elif i >= 55296:
-        # Skip chr(57343) - chr(55296) as surrogates
-        return chr(i + 2048)
-    else:
-        return chr(i + 140)
+    codepoint = i + 140
+    if codepoint >= 0xD800:
+        # Skip the reserved surrogate range U+D800–U+DFFF.
+        codepoint += 0x800
+    return chr(codepoint)
 
 
 def gen_unused_symbols(used: str, n: int) -> Iterator[str]:
@@ -167,7 +167,11 @@ def find_output_shape(inputs: list[str], shapes: list[TensorShapeType], output: 
     >>> oe.parser.find_output_shape(["a", "a"], [(4, ), (1, )], "a")
     (4,)
     """
-    return tuple(max(shape[loc] for shape, loc in zip(shapes, [x.find(c) for x in inputs]) if loc >= 0) for c in output)
+    output_shape = []
+    for c in output:
+        dimensions = [shape[term.find(c)] for term, shape in zip(inputs, shapes) if c in term]
+        output_shape.append(next((dimension for dimension in dimensions if dimension != 1), 1))
+    return tuple(output_shape)
 
 
 _BaseTypes = (bool, int, float, complex, str, bytes)

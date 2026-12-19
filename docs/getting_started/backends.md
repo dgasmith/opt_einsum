@@ -26,6 +26,15 @@ The following is a brief overview of libraries which have been tested with
 - [jax](https://github.com/google/jax): compiled GPU tensor expressions
   including `autograd`-like functionality
 
+!!! warning "Deprecated compatibility paths"
+    Starting in 3.5, the Theano and TensorFlow 1 adapters for converting NumPy
+    arrays and compiling expressions emit a `FutureWarning`, as does the fallback
+    used when PyTorch lacks `tensordot`. These paths remain in 3.5 and will be
+    removed in the first feature release after May 1, 2027. Direct contractions on
+    native Theano and TensorFlow tensors and TensorFlow 2 conversion are
+    unaffected. Use native Theano tensors, upgrade to TensorFlow 2 for conversion,
+    or upgrade PyTorch.
+
 !!! note
     For a contraction to be possible without using a backend einsum, it must
     satisfy the following rule: in the full expression (*including* output
@@ -199,8 +208,8 @@ for optimal performance.
 
 ### Theano
 
-If `theano` is installed, using it as backend is as simple as specifying
-`backend='theano'`:
+The following example uses the deprecated Theano conversion adapter, selected
+with `backend='theano'`:
 
 ```python
 shapes = (3, 200), (200, 300), (300, 4)
@@ -225,8 +234,9 @@ relevant `theano` type.
 
 ### Tensorflow
 
-To run the expression with **tensorflow**, you need to register a default
-session:
+The following examples use the deprecated **TensorFlow 1** conversion adapter.
+TensorFlow 2 conversion and direct contractions on native tensors are unaffected.
+To run the expression in graph mode, register a default session:
 
 ```python
 import tensorflow as tf
@@ -337,9 +347,12 @@ There are a few things to note here:
 
 - The returned array is a `numpy.ndarray` but since it has `dtype=object`
   it can really hold *any* python objects
-- We had to explicitly use `backend='object'`, since `numpy.einsum`
-  would have otherwise been dispatched to, which can't handle `dtype=object`
-  (though `numpy.tensordot` in fact can)
+- NumPy's `einsum` supports `dtype=object` starting with NumPy 1.25, but its
+  reductions can require objects to support addition with the Python integer
+  zero. Use `backend='object'` for objects that only support addition and
+  multiplication with each other. Nonempty reductions start with the first
+  product; empty reductions return the Python integer zero.
+- Broadcasting uses NumPy views without copying the input elements.
 - Although an optimized pairwise contraction order is used, the looping in each
   single contraction is **performed in python so performance will be
   drastically lower than for numeric dtypes!**

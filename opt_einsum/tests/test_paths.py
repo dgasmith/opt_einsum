@@ -304,6 +304,30 @@ def test_dp_errors_when_no_contractions_found() -> None:
         oe.contract_path(eq, *shapes, shapes=True, memory_limit=mincost - 1, optimize="dp")
 
 
+@pytest.mark.parametrize(
+    "equation, shapes",
+    [
+        ("c,ba,a->b", [(0,), (2, 3), (3,)]),
+        ("bac,a,->b", [(1, 3, 0), (3,), ()]),
+    ],
+)
+@pytest.mark.parametrize("memory_limit", [None, -1, "max_input", 3])
+def test_dp_zero_length_reductions(equation, shapes, memory_limit) -> None:
+    np = pytest.importorskip("numpy")
+    operands = [np.ones(shape) for shape in shapes]
+    expected = np.einsum(equation, *operands)
+
+    path, info = oe.contract_path(equation, *shapes, shapes=True, optimize="dp", memory_limit=memory_limit)
+    if memory_limit not in (None, -1):
+        limit = max(operand.size for operand in operands) if memory_limit == "max_input" else memory_limit
+        assert info.largest_intermediate <= limit
+    actual = oe.contract(equation, *operands, optimize=path)
+    np.testing.assert_array_equal(actual, expected)
+
+    expr = oe.contract_expression(equation, *shapes, optimize="dp", memory_limit=memory_limit)
+    np.testing.assert_array_equal(expr(*operands), expected)
+
+
 @pytest.mark.parametrize("optimize", ["greedy", "branch-2", "branch-all", "optimal", "dp"])
 def test_can_optimize_outer_products(optimize: OptimizeKind) -> None:
     a, b, c = ((10, 10) for _ in range(3))
@@ -377,7 +401,7 @@ def test_custom_branchbound() -> None:
     path, path_info = oe.contract_path(eq, *views, optimize=optimizer)
 
     assert path == optimizer.path
-    assert path_info.largest_intermediate == optimizer.best["size"]
+    assert path_info.largest_intermediate == optimizer.best["largest_intermediate"]
     assert path_info.opt_cost == optimizer.best["flops"]
 
     # tweak settings and run again
@@ -386,7 +410,7 @@ def test_custom_branchbound() -> None:
     path, path_info = oe.contract_path(eq, *views, optimize=optimizer)
 
     assert path == optimizer.path
-    assert path_info.largest_intermediate == optimizer.best["size"]
+    assert path_info.largest_intermediate == optimizer.best["largest_intermediate"]
     assert path_info.opt_cost == optimizer.best["flops"]
 
     # check error if we try and reuse the optimizer on a different expression
@@ -401,6 +425,50 @@ def test_branchbound_validation() -> None:
         oe.BranchBound(nbranch=0)
 
 
+@pytest.mark.parametrize("minimize", ["flops", "size"])
+@pytest.mark.parametrize(
+    "expression, shapes, memory_limit, expected_sizes",
+    [
+        ("ab,bc,ca->", [(2, 3), (3, 5), (5, 2)], 1, (1, 1)),
+        ("ab,bc,ca->a", [(2, 3), (3, 5), (5, 2)], 2, (2, 2)),
+        ("xy,yz,ab,bc,ca,zx->", [(2, 3), (3, 5), (7, 11), (11, 13), (13, 7), (5, 2)], 10, (6, 1)),
+        ("ab,bc,ca->", [(2, 3), (3, 5), (5, 2)], 15, (6, 6)),
+    ],
+)
+def test_branchbound_memory_limit_size(
+    expression: str,
+    shapes: list[TensorShapeType],
+    memory_limit: int,
+    expected_sizes: tuple[int, int],
+    minimize: str,
+) -> None:
+    optimizer = oe.BranchBound(nbranch=1, minimize=minimize)
+    path, info = oe.contract_path(expression, *shapes, shapes=True, optimize=optimizer, memory_limit=memory_limit)
+
+    assert path == optimizer.path
+    assert info.opt_cost == optimizer.best["flops"]
+    assert info.largest_intermediate == expected_sizes[minimize == "size"]
+    assert optimizer.best["largest_intermediate"] == info.largest_intermediate
+
+
+@pytest.mark.parametrize("minimize", ["flops", "size"])
+@pytest.mark.parametrize("nbranch", [1, 2, None])
+def test_branchbound_memory_limit_equal_peak_fallback(minimize: str, nbranch: int | None) -> None:
+    expression = "xy,yz,ab,bc,ca,zx->a"
+    shapes = [(2, 3), (3, 5), (7, 11), (11, 13), (13, 7), (5, 2)]
+    optimizer = oe.BranchBound(nbranch=nbranch, minimize=minimize)
+
+    # Contracting the xyz component first leaves a cheaper fallback with the
+    # same peak size as contracting all six operands at once.
+    _, reference = oe.contract_path(expression, *shapes, shapes=True, optimize=[(1, 5), (0, 4), (0, 1, 2, 3)])
+    for _ in range(2):
+        _, info = oe.contract_path(expression, *shapes, shapes=True, optimize=optimizer, memory_limit=10)
+        assert info.largest_intermediate == reference.largest_intermediate == 7
+        assert info.opt_cost <= reference.opt_cost
+        assert optimizer.best["largest_intermediate"] == info.largest_intermediate
+        assert optimizer.best["flops"] == info.opt_cost
+
+
 def test_parallel_random_greedy() -> None:
     np = pytest.importorskip("numpy")
 
@@ -409,7 +477,7 @@ def test_parallel_random_greedy() -> None:
     eq, shapes = rand_equation(10, 4, seed=42)
     views = list(map(np.ones, shapes))
 
-    optimizer = oe.RandomGreedy(max_repeats=10, parallel=pool)
+    optimizer = oe.RandomGreedy(max_repeats=10, parallel=pool, pre_dispatch=2)
     path, path_info = oe.contract_path(eq, *views, optimize=optimizer)
 
     assert len(optimizer.costs) == 10
@@ -511,23 +579,26 @@ def test_custom_random_optimizer() -> None:
     assert len(optimizer.costs) == 16
 
 
-def test_optimizer_registration() -> None:
+def test_optimizer_registration(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(oe.paths, "_PATH_OPTIONS", oe.paths._PATH_OPTIONS.copy())
+
     def custom_optimizer(
         inputs: list[ArrayIndexType], output: ArrayIndexType, size_dict: dict[str, int], memory_limit: int | None
     ) -> PathType:
         return [(0, 1)] * (len(inputs) - 1)
 
-    with pytest.raises(KeyError):
-        oe.paths.register_path_fn("optimal", custom_optimizer)
+    for name in ("optimal", "Optimal"):
+        with pytest.raises(KeyError):
+            oe.paths.register_path_fn(name, custom_optimizer)
+    assert oe.paths.get_path_fn("optimal") is oe.paths.optimal
 
-    oe.paths.register_path_fn("custom", custom_optimizer)
+    oe.paths.register_path_fn("Custom", custom_optimizer)
     assert "custom" in oe.paths._PATH_OPTIONS
 
     eq = "ab,bc,cd"
     shapes = [(2, 3), (3, 4), (4, 5)]
     path, _ = oe.contract_path(eq, *shapes, shapes=True, optimize="custom")  # type: ignore
     assert path == [(0, 1), (0, 1)]
-    del oe.paths._PATH_OPTIONS["custom"]
 
 
 def test_path_with_assumed_shapes() -> None:
@@ -551,7 +622,7 @@ def test_branch_repeated_intermediate_cost() -> None:
     optimizer = oe.BranchBound(cutoff_flops_factor=10**100)
     _, info = oe.contract_path("ab,bc,b->ac", (2, 3), (3, 5), (3,), shapes=True, optimize=optimizer)
     assert optimizer.best["flops"] == info.opt_cost == 66
-    assert optimizer.best["size"] == info.largest_intermediate == 10
+    assert optimizer.best["largest_intermediate"] == info.largest_intermediate == 10
 
 
 def test_pair_cost_with_single_term_reduction() -> None:
