@@ -275,7 +275,9 @@ def convert_interleaved_input(operands: Sequence[Any]) -> tuple[str, tuple[Any, 
         symbol_set.discard(Ellipsis)
 
         # build the map based on sorted user symbols, retaining the order we lost in the `set`
-        symbol_map = {symbol: get_symbol(idx) for idx, symbol in enumerate(sorted(symbol_set))}
+        # `get_symbol` returns a-z before A-Z, and the implicit output is sorted by code point
+        symbols = sorted(get_symbol(idx) for idx in range(len(symbol_set)))
+        symbol_map = dict(zip(sorted(symbol_set), symbols))
 
     except TypeError:  # unhashable or uncomparable object
         raise TypeError(
