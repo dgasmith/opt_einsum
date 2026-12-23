@@ -494,6 +494,26 @@ def test_torch_with_constants(constants: set[int]) -> None:
     torch.testing.assert_close(res_exp, res_got3)
 
 
+@pytest.mark.parametrize("constants", [(), (0,)])
+@pytest.mark.parametrize("case", ["reversed_rows", "reversed_columns", "scalar"])
+def test_torch_converts_numpy_operands(case: str, constants: tuple[int, ...]) -> None:
+    np = pytest.importorskip("numpy")
+    pytest.importorskip("torch")
+
+    x = np.arange(6.0).reshape(2, 3)
+    matrix = x + 1
+    eq, operand = {
+        "reversed_rows": ("ab,ab->ab", x[::-1]),
+        "reversed_columns": ("ab,ab->ab", x[:, ::-1]),
+        "scalar": (",ab->ab", np.float64(2.0)),
+    }[case]
+
+    ops = [operand if 0 in constants else operand.shape, matrix.shape]
+    expr = contract_expression(eq, *ops, constants=constants)
+    args = (matrix,) if constants else (operand, matrix)
+    np.testing.assert_allclose(expr(*args, backend="torch"), operand * matrix)
+
+
 def test_auto_backend_custom_array_no_tensordot() -> None:
     x = ArrayShaped((1, 2, 3))
     # Shaped is an array-like object defined by opt_einsum - which has no TDOT

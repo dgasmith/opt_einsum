@@ -111,7 +111,10 @@ def to_torch(array):
     torch, device = _get_torch_and_device()
 
     if has_array_interface(array):
-        return torch.from_numpy(array).to(device)
+        if any(stride < 0 for stride in array.strides):
+            # torch does not support negative strides
+            array = array.copy()
+        return torch.as_tensor(array).to(device)
 
     return array
 
