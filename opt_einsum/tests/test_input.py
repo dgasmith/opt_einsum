@@ -271,3 +271,11 @@ def test_hashable_object_input_format() -> None:
     for i in range(1, 10):
         transpose_output = contract(x, ("b" * i, "a" * i))
         assert np.allclose(transpose_output, x.T)
+
+
+@pytest.mark.parametrize("n", [25, 26, 51, 52])
+def test_interleaved_implicit_output_order(n: int) -> None:
+    dims = [2] + [3] * (n - 1) + [4]
+    matrices = [np.random.rand(dims[i], dims[i + 1]) for i in range(n)]
+    operands = [x for i, matrix in enumerate(matrices) for x in (matrix, (i, i + 1))]
+    np.testing.assert_allclose(contract(*operands), np.linalg.multi_dot(matrices))
