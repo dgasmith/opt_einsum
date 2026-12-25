@@ -132,6 +132,21 @@ def test_can_blas_on_healed_broadcast_dimensions() -> None:
     assert expr.contraction_list[1][-1] == "GEMM"
 
 
+@pytest.mark.parametrize(
+    "expression, shapes, path",
+    [
+        ("ij,jk->ik", [(2, 3), (3, 4)], []),
+        ("ij,ij,ij->ij", [(2, 3)] * 3, [(0, 1)]),
+        ("ij,jk,kl->il", [(2, 3), (3, 4), (4, 5)], [(0, 1)]),
+    ],
+)
+def test_rejects_incomplete_contraction_path(expression: str, shapes: list[tuple[int, ...]], path: PathType) -> None:
+    operands = tuple(np.full(shape, i) for i, shape in enumerate(shapes, 1))
+
+    with pytest.raises(ValueError, match="does not contract all operands"):
+        contract(expression, *operands, optimize=path)
+
+
 def test_pathinfo_for_empty_contraction() -> None:
     eq = "->"
     arrays = (1.0,)

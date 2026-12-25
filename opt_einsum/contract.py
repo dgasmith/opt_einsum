@@ -184,7 +184,7 @@ def contract_path(
           *operands: These are the arrays for the operation.
           use_blas: Do you use BLAS for valid operations, may use extra memory for more intermediates.
           optimize: Choose the type of path the contraction will be optimized with.
-                - if a list is given uses this as the path.
+                - if a list is given, it must contract all operands.
                 - `'optimal'` An algorithm that explores all possible ways of
                 contracting the listed tensors. Scales factorially with the number of
                 terms in the contraction.
@@ -409,6 +409,9 @@ def contract_path(
         contraction = (contract_inds, idx_removed, einsum_str, remaining, do_blas)
         contraction_list.append(contraction)
 
+    if len(input_list) > 1:
+        raise ValueError("The contraction path does not contract all operands.")
+
     opt_cost = sum(cost_list)
 
     if einsum_call_arg:
@@ -520,7 +523,7 @@ def contract(
         out: A output array in which set the resulting output.
         use_blas: Do you use BLAS for valid operations, may use extra memory for more intermediates.
         optimize:- Choose the type of path the contraction will be optimized with
-            - if a list is given uses this as the path.
+            - if a list is given, it must contract all operands.
             - `'optimal'` An algorithm that explores all possible ways of
             contracting the listed tensors. Scales factorially with the number of
             terms in the contraction.
