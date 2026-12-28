@@ -388,6 +388,11 @@ def parse_einsum_input(operands: Any, shapes: bool = False) -> tuple[str, str, l
             out_ellipse = ellipse_inds[-longest:]
 
         if out_sub:
+            if longest and ("..." not in output_sub):
+                raise ValueError(
+                    "No '...' ellipsis in the output to broadcast the "
+                    f"{longest} dimension(s) covered by the input ellipses."
+                )
             subscripts += "->" + output_sub.replace("...", out_ellipse)
         else:
             # Special care for outputless ellipses
