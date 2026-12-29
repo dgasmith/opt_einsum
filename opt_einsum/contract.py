@@ -31,7 +31,11 @@ _MemoryLimit = None | int | Decimal | Literal["max_input"]
 
 
 class PathInfo:
-    """A printable object to contain information about a contraction path."""
+    """A printable object to contain information about a contraction path.
+
+    For a path returned by `contract_path`, `shapes` contains the original
+    operand shapes, while `size_dict` stores the broadcasted index sizes.
+    """
 
     def __init__(
         self,
@@ -45,6 +49,8 @@ class PathInfo:
         opt_cost: int,
         size_list: Sequence[int],
         size_dict: dict[str, int],
+        *,
+        input_shapes: Sequence[TensorShapeType] | None = None,
     ):
         self.contraction_list = contraction_list
         self.input_subscripts = input_subscripts
@@ -58,7 +64,10 @@ class PathInfo:
         self.size_list = size_list
         self.size_dict = size_dict
 
-        self.shapes = [tuple(size_dict[k] for k in ks) for ks in input_subscripts.split(",")]
+        if input_shapes is None:
+            self.shapes = [tuple(size_dict[k] for k in ks) for ks in input_subscripts.split(",")]
+        else:
+            self.shapes = [tuple(shape) for shape in input_shapes]
         self.eq = f"{input_subscripts}->{output_subscript}"
         self.largest_intermediate = Decimal(max(size_list, default=1))
 
@@ -301,6 +310,8 @@ def contract_path(
         input_shapes = list(operands_prepped)
     else:
         input_shapes = [parser.get_shape(x) for x in operands_prepped]
+    # Building the contraction list replaces operands with intermediate shapes.
+    original_input_shapes = input_shapes.copy() if not einsum_call_arg else None
     output_set = frozenset(output_subscript)
     indices = frozenset(input_subscripts.replace(",", ""))
 
@@ -425,6 +436,7 @@ def contract_path(
         opt_cost,
         size_list,
         size_dict,
+        input_shapes=original_input_shapes,
     )
 
     return path_tuple, path_print

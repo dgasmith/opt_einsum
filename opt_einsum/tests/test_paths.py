@@ -603,3 +603,15 @@ def test_optimizer_registration(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_path_with_assumed_shapes() -> None:
     path, _ = oe.contract_path("ab,bc,cd", [[5, 3]], [[2], [4]], [[3, 2]])
     assert path == [(0, 1), (0, 1)]
+
+
+@pytest.mark.parametrize("explicit_shapes", [False, True])
+def test_path_info_preserves_broadcast_operand_shapes(explicit_shapes: bool) -> None:
+    shapes = [(1, 3), (2, 1)]
+    operands = shapes if explicit_shapes else [[[1, 2, 3]], [[4], [5]]]
+
+    _, info = oe.contract_path("ij,ij->ij", *operands, shapes=explicit_shapes)
+
+    assert info.shapes == shapes
+    assert info.size_dict == {"i": 2, "j": 3}
+    assert info.largest_intermediate == 6
