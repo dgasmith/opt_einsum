@@ -120,6 +120,14 @@ def test_value_errors(contract_fn: Any) -> None:
     with pytest.raises(ValueError):
         contract_fn("j->.j...", [0, 0])
 
+    # an explicit output must keep the ellipsis when the input ellipses cover dimensions
+    with pytest.raises(ValueError):
+        contract_fn("...i->i", [[0, 0], [0, 0]])
+    with pytest.raises(ValueError):
+        contract_fn("...i,...i->i", [[0, 0], [0, 0]], [[0, 0], [0, 0]])
+    with pytest.raises(ValueError):
+        contract_fn([[0, 0], [0, 0]], [Ellipsis, 0], [0])
+
     # invalid subscript character
     with pytest.raises(ValueError):
         contract_fn("i%...", [0, 0])
@@ -218,6 +226,15 @@ def test_ellipse_input4() -> None:
 
     ein = contract(string, *views, optimize=False)
     opt = contract(views[0], [Ellipsis, 1], views[1], [Ellipsis, 0], [Ellipsis])
+    assert np.allclose(ein, opt)
+
+
+def test_ellipse_covering_no_dimensions() -> None:
+    # an ellipsis that covers no dimensions does not have to appear in the output
+    view = np.random.rand(4)
+
+    ein = np.einsum("...a->a", view)
+    opt = contract("...a->a", view)
     assert np.allclose(ein, opt)
 
 
