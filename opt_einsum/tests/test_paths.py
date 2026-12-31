@@ -419,6 +419,44 @@ def test_custom_branchbound() -> None:
         path, path_info = oe.contract_path(eq, *views, optimize=optimizer)
 
 
+def test_branchbound_reuse_with_changed_memory_limit() -> None:
+    # Pairwise intermediates have 100 elements, so a limit of 50 can only
+    # be met by contracting all operands at once.
+    eq, shapes = "ab,bc,cd,de->ae", [(10, 10)] * 4
+    optimizer = oe.BranchBound()
+
+    path, _ = oe.contract_path(eq, *shapes, shapes=True, optimize=optimizer)
+    assert path == [(0, 1), (0, 1), (0, 1)]
+
+    # Tightening the limit must not keep returning the retained path.
+    path, info = oe.contract_path(eq, *shapes, shapes=True, optimize=optimizer, memory_limit=50)
+    assert path == [(0, 1, 2, 3)]
+    assert path == optimizer.path
+    assert info.opt_cost == optimizer.best["flops"]
+
+    # Repeating the same limit keeps the bound, and removing the limit
+    # searches afresh for the pairwise path again.
+    path, _ = oe.contract_path(eq, *shapes, shapes=True, optimize=optimizer, memory_limit=50)
+    assert path == [(0, 1, 2, 3)]
+    path, _ = oe.contract_path(eq, *shapes, shapes=True, optimize=optimizer)
+    assert path == [(0, 1), (0, 1), (0, 1)]
+
+
+def test_branchbound_reuse_with_changed_minimize() -> None:
+    eq, shapes = rand_equation(8, 4, seed=2)
+    optimizer = oe.BranchBound(minimize="flops")
+    flops_path, _ = oe.contract_path(eq, *shapes, shapes=True, optimize=optimizer)
+
+    optimizer.minimize = "size"
+    size_path, size_info = oe.contract_path(eq, *shapes, shapes=True, optimize=optimizer)
+
+    fresh_path, fresh_info = oe.contract_path(eq, *shapes, shapes=True, optimize=oe.BranchBound(minimize="size"))
+    assert flops_path != fresh_path
+    assert size_path == fresh_path
+    assert size_info.largest_intermediate == fresh_info.largest_intermediate
+    assert optimizer.best["largest_intermediate"] == fresh_info.largest_intermediate
+
+
 def test_branchbound_validation() -> None:
     with pytest.raises(ValueError):
         oe.BranchBound(nbranch=0)
