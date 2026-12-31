@@ -366,6 +366,9 @@ class BranchBound(PathOptimizer):
         self.better = get_better_fn(minimize)
         self.best: dict[str, Any] = {"flops": float("inf"), "largest_intermediate": float("inf")}
         self.best_progress: dict[int, float] = defaultdict(lambda: float("inf"))
+        # The search problem the retained bound above was found for. ``None``
+        # means no call has been made yet, so a bound seeded by hand is kept.
+        self._bound_search: tuple[float, str] | None = None
 
     @property
     def path(self) -> PathType:
@@ -396,6 +399,18 @@ class BranchBound(PathOptimizer):
         #> [(0, 2), (0, 1)]
         """
         self._check_args_against_first_call(inputs_, output_, size_dict)
+
+        # The retained bound is only valid for the search problem it was
+        # found under. Tweaking ``nbranch`` or ``cutoff_flops_factor`` keeps
+        # it, as documented, but a different ``memory_limit`` or objective
+        # can make the retained path infeasible or suboptimal, so discard
+        # the bound and search afresh in that case.
+        search = (float("inf") if memory_limit in _UNLIMITED_MEM else float(memory_limit), self.minimize)  # type: ignore[arg-type]
+        if self._bound_search is not None and search != self._bound_search:
+            self.best = {"flops": float("inf"), "largest_intermediate": float("inf")}
+            self.best_progress = defaultdict(lambda: float("inf"))
+        self._bound_search = search
+        self.better = get_better_fn(self.minimize)
 
         inputs: tuple[frozenset[str]] = tuple(map(frozenset, inputs_))  # type: ignore
         output: frozenset[str] = frozenset(output_)

@@ -58,3 +58,8 @@ bound found so far will persist and be used to prune paths on the next call:
 optimizer.nbranch = 4
 path, path_info = oe.contract_path(eq, *arrays, optimize=optimizer)
 ```
+
+Changing the `memory_limit` passed to the next call, or the optimizer's
+`minimize` objective, instead discards the retained bound and searches
+afresh, since the previous best path may not be feasible or optimal for
+the new search problem.
